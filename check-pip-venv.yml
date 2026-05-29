@@ -58,18 +58,33 @@
     # ── 2. Reparatur (nur bei Defekt) ─────────────────────────
     - name: Python-Minor-Version ermitteln
       set_fact:
-        py_minor: "python3.{{ ansible_python_version.split('.')[1] }}"
+        py_minor: "python3.{{ ansible_facts['python_version'].split('.')[1] }}"
       when: not pip_ok_before and do_repair
 
-    - name: APT-Cache aktualisieren
-      apt:
-        update_cache: yes
+    # Veraltete apt-Listen entfernen, sonst zeigt der (ggf. vom Proxy
+    # gecachte) Index auf nicht mehr vorhandene Paketversionen -> 404.
+    - name: Veraltete apt-Listen entfernen
+      file:
+        path: /var/lib/apt/lists
+        state: absent
+      when: not pip_ok_before and do_repair
+
+    # No-Cache zwingt einen evtl. vorgeschalteten Squid-/HTTP-Proxy,
+    # einen frischen Index statt einer veralteten Kopie auszuliefern.
+    - name: APT-Cache aktualisieren (Proxy-Cache umgehen)
+      command: apt-get update -o Acquire::http::No-Cache=true
+      register: apt_update_result
+      changed_when: true
+      until: apt_update_result is succeeded
+      retries: 2
+      delay: 5
       when: not pip_ok_before and do_repair
 
     - name: venv-/pip-Pakete neu installieren (ensurepip-Wheels wiederherstellen)
       command: >-
-        apt-get install --reinstall -y
-        python3-venv {{ py_minor }}-venv python3-pip
+        apt-get install --reinstall -y --fix-missing
+        -o Acquire::http::No-Cache=true
+        python3-venv {{ py_minor }}-venv python3-pip python3-pip-whl
         python3-setuptools python3-wheel
       environment:
         DEBIAN_FRONTEND: noninteractive
